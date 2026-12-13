@@ -61,13 +61,7 @@ class OrganController extends Controller
                 'max:255',
             ],
 
-            'manager_id' => [
-                'required',
-                'integer',
-                Rule::exists('users', 'id')
-                    ->whereNull('deleted_at')
-                    ->whereNull('organ_id'),
-            ],
+            'manager_id' => 'nullable|integer|exists:users,id',
         ], [
             'name.required' => 'نام سازمان الزامی است.',
             'manager_id.required' => 'انتخاب مدیر سازمان الزامی است.',
