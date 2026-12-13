@@ -2,10 +2,9 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class User extends Authenticatable
@@ -35,17 +34,24 @@ class User extends Authenticatable
         ];
     }
 
-    /**
-     * سازمانی که کاربر عضو آن است
-     */
-    public function organ(): BelongsTo
+    // سازمان‌هایی که کاربر عضو آن‌هاست
+    public function organs(): BelongsToMany
     {
-        return $this->belongsTo(Organ::class, 'organ_id');
+        return $this->belongsToMany(
+            Organ::class,
+            'organ_user',
+            'user_id',
+            'organ_id'
+        )->withTimestamps();
     }
 
-    /**
-     * سازمانی که کاربر مدیر آن است
-     */
+    // سازمانی که کاربر عضو آن است
+    public function organ()
+    {
+        return $this->organs()->limit(1);
+    }
+
+    // سازمانی که کاربر مدیر آن است
     public function managedOrgan(): HasOne
     {
         return $this->hasOne(Organ::class, 'manager_id');

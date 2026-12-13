@@ -4,7 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class Organ extends Model
 {
@@ -13,19 +13,20 @@ class Organ extends Model
         'manager_id',
     ];
 
-    /**
-     * مدیر سازمان
-     */
+    // مدیر سازمان
     public function manager(): BelongsTo
     {
         return $this->belongsTo(User::class, 'manager_id');
     }
 
-    /**
-     * کاربران عضو سازمان
-     */
-    public function users(): HasMany
+    // کاربران عضو سازمان
+    public function users(): BelongsToMany
     {
-        return $this->hasMany(User::class, 'organ_id');
+        return $this->belongsToMany(
+            User::class,
+            'organ_user',
+            'organ_id',
+            'user_id'
+        )->withTimestamps();
     }
 }
