@@ -33,6 +33,7 @@ class UserController extends Controller
         $users = User::query()
             ->select([
                 'id',
+                'username',
                 'name',
                 'family',
                 'email',
@@ -97,6 +98,14 @@ class UserController extends Controller
                 'string',
                 'max:20',
             ],
+            'username' => [
+                'required',
+                'string',
+                'min:3',
+                'max:50',
+                'alpha_dash',
+                'unique:users,username',
+            ],
             'is_active' => [
                 'sometimes',
                 'boolean',
@@ -153,6 +162,15 @@ class UserController extends Controller
                 'email',
                 'max:255',
                 Rule::unique('users', 'email')->ignore($user->id),
+            ],
+            'username' => [
+                'sometimes',
+                'required',
+                'string',
+                'min:3',
+                'max:50',
+                'alpha_dash',
+                Rule::unique('users', 'username')->ignore($user->id),
             ],
             'password' => [
                 'sometimes',
