@@ -2,115 +2,54 @@
 
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\OrganController;
+use App\Http\Controllers\RoleController;
 use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
 
+Route::prefix('auth')->controller(AuthController::class)->group(function () {
+    Route::post('/login', 'login')->middleware('throttle:5,1');
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::get('/me', 'me');
+        Route::post('/logout', 'logout');
+    });
+});
 
-/*
-|--------------------------------------------------------------------------
-| Authentication Routes
-|--------------------------------------------------------------------------
-*/
-
-Route::prefix('auth')
-    ->controller(AuthController::class)
-    ->group(function () {
-
-        // Login
-        Route::post('/login', 'login')
-            ->middleware('throttle:5,1');
-
-        // Authenticated routes
-        Route::middleware('auth:sanctum')->group(function () {
-
-            Route::get('/me', 'me');
-
-            Route::post('/logout', 'logout');
-
-        });
+Route::middleware('auth:sanctum')->group(function () {
+    Route::prefix('permissions')->middleware('permission:permissions.view')->group(function () {
+        Route::get('/', [RoleController::class, 'permissions']);
     });
 
-
-/*
-|--------------------------------------------------------------------------
-| User Management Routes
-|--------------------------------------------------------------------------
-*/
-
-Route::middleware('auth:sanctum')
-    ->prefix('users')
-    ->controller(UserController::class)
-    ->group(function () {
-
-        // List users
-        Route::get('/', 'index');
-
-        // Create user
-        Route::post('/', 'store');
-
-        // List deleted users
-        Route::get('/trashed', 'trashed');
-
-        // Show user
-        Route::get('/{id}', 'show');
-
-        // Update user
-        Route::put('/{id}', 'update');
-        Route::patch('/{id}', 'update');
-
-        // Delete user (Soft Delete)
-        Route::delete('/{id}', 'destroy');
-
-        // Restore deleted user
-        Route::post('/{id}/restore', 'restore');
-
-        // Permanently delete user
-        Route::delete('/{id}/force', 'forceDestroy');
-
+    Route::prefix('roles')->controller(RoleController::class)->group(function () {
+        Route::get('/', 'index')->middleware('permission:roles.view');
+        Route::post('/', 'store')->middleware('permission:roles.create');
+        Route::get('/{id}', 'show')->middleware('permission:roles.view');
+        Route::put('/{id}', 'update')->middleware('permission:roles.update');
+        Route::patch('/{id}', 'update')->middleware('permission:roles.update');
+        Route::delete('/{id}', 'destroy')->middleware('permission:roles.delete');
     });
 
-
-/*
-|--------------------------------------------------------------------------
-| Organ Management Routes
-|--------------------------------------------------------------------------
-*/
-
-Route::middleware('auth:sanctum')
-    ->prefix('organs')
-    ->controller(OrganController::class)
-    ->group(function () {
-
-        // List all organs
-        Route::get('/', 'index');
-
-        // Create organ
-        Route::post('/', 'store');
-
-        // List users available for organ assignment
-        Route::get('/available-users', 'availableUsers');
-
-        // Show organ details
-        Route::get('/{id}', 'show');
-
-        // Update organ
-        Route::put('/{id}', 'update');
-        Route::patch('/{id}', 'update');
-
-        // Delete organ
-        Route::delete('/{id}', 'destroy');
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | Organ Users
-        |--------------------------------------------------------------------------
-        */
-
-        // Add user to organ
-        Route::post('/{id}/users', 'addUser');
-
-        // Remove user from organ
-        Route::delete('/{id}/users/{userId}', 'removeUser');
-
+    Route::prefix('users')->controller(UserController::class)->group(function () {
+        Route::get('/', 'index')->middleware('permission:users.view');
+        Route::post('/', 'store')->middleware('permission:users.create');
+        Route::get('/trashed', 'trashed')->middleware('permission:users.view');
+        Route::get('/{id}', 'show')->middleware('permission:users.view');
+        Route::put('/{id}', 'update')->middleware('permission:users.update');
+        Route::patch('/{id}', 'update')->middleware('permission:users.update');
+        Route::put('/{id}/role', 'assignRole')->middleware('permission:users.assign-role');
+        Route::delete('/{id}', 'destroy')->middleware('permission:users.delete');
+        Route::post('/{id}/restore', 'restore')->middleware('permission:users.restore');
+        Route::delete('/{id}/force', 'forceDestroy')->middleware('permission:users.force-delete');
     });
+
+    Route::prefix('organs')->controller(OrganController::class)->group(function () {
+        Route::get('/', 'index')->middleware('permission:organs.view');
+        Route::post('/', 'store')->middleware('permission:organs.manage');
+        Route::get('/available-users', 'availableUsers')->middleware('permission:organs.manage');
+        Route::get('/{id}', 'show')->middleware('permission:organs.view');
+        Route::put('/{id}', 'update')->middleware('permission:organs.manage');
+        Route::patch('/{id}', 'update')->middleware('permission:organs.manage');
+        Route::delete('/{id}', 'destroy')->middleware('permission:organs.manage');
+        Route::post('/{id}/users', 'addUser')->middleware('permission:organs.manage');
+        Route::delete('/{id}/users/{userId}', 'removeUser')->middleware('permission:organs.manage');
+    });
+});

@@ -56,3 +56,45 @@ If you discover a security vulnerability within Laravel, please send an e-mail t
 ## License
 
 The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+## Organization roles and permissions
+
+The API uses organization-scoped RBAC:
+
+- `permissions` is the central catalog of permission keys.
+- `roles` belongs to one organization (`organ_id`); the same role slug can exist in different organizations with different permissions.
+- `permission_role` maps permissions to roles.
+- `organ_user` maps each user to one organization and one role (`user_id` is unique).
+- `users.is_super_admin` grants global access and must only be changed by a trusted database administrator.
+
+Before deployment, take a full database backup and inspect migration state. Run `php artisan migrate:status` first. If an old migration is pending while its table already exists (for example, `create_user` while `users` already exists), stop and reconcile that migration history before running any migration. Do not use `migrate:fresh` on a database containing real data. Once migration status is clean, run:
+
+```bash
+php artisan migrate
+php artisan db:seed --class=PermissionSeeder
+```
+
+The default `organ-manager` role receives the permission catalog. The default `member` role receives only `users.view`. New organizations receive these two system roles automatically. System roles cannot be edited or deleted through the API.
+
+### Permission and role endpoints
+
+All endpoints below require a Sanctum bearer token:
+
+- `GET /api/ar/v1/permissions`
+- `GET|POST /api/ar/v1/roles`
+- `GET|PUT|PATCH|DELETE /api/ar/v1/roles/{id}`
+- `PUT /api/ar/v1/users/{id}/role` (body: `role_id`)
+
+For super-admin role operations, send `organ_id` in the request. Organization users are always restricted to their own organization; sending another user's ID does not bypass this scope.
+
+### Super-admin bootstrap
+
+Do not expose a public API that sets `is_super_admin`. Set it only for a trusted account through a controlled database operation or Tinker, for example:
+
+```php
+$user = App\Models\User::where('username', 'YOUR_TRUSTED_USERNAME')->firstOrFail();
+$user->is_super_admin = true;
+$user->save();
+```
+
+Replace the placeholder with the actual trusted account username. Keep the account protected with a strong password and revoke old Sanctum tokens after changing privileges.

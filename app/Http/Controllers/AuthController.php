@@ -61,8 +61,12 @@ class AuthController extends Controller
      */
     public function me(Request $request)
     {
+        if (!$request->user()->is_active) {
+            return ApiResponse::error('حساب کاربری شما غیرفعال است.', 403);
+        }
+
         return ApiResponse::success(
-            $request->user(),
+            $request->user()->load(['organMembership.organ:id,name', 'organMembership.role.permissions']),
             'اطلاعات کاربر دریافت شد.'
         );
     }

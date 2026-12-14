@@ -12,11 +12,17 @@ class OrganUser extends Model
     protected $fillable = [
         'organ_id',
         'user_id',
+        'role_id',
     ];
 
     public function organ(): BelongsTo
     {
         return $this->belongsTo(Organ::class);
+    }
+
+    public function role(): BelongsTo
+    {
+        return $this->belongsTo(Role::class);
     }
 
     public function user(): BelongsTo

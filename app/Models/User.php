@@ -14,6 +14,7 @@ class User extends Authenticatable
 
     protected $fillable = [
         'name',
+        'username',
         'family',
         'email',
         'password',
@@ -32,6 +33,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_active' => 'boolean',
+            'is_super_admin' => 'boolean',
         ];
     }
 
@@ -43,13 +45,13 @@ class User extends Authenticatable
             'organ_user',
             'user_id',
             'organ_id'
-        )->withTimestamps();
+        )->withPivot('role_id')->withTimestamps();
     }
 
-    // سازمانی که کاربر عضو آن است
-    public function organ()
+    // تنها عضویت سازمانی کاربر (به دلیل unique بودن user_id در جدول واسط)
+    public function organMembership(): HasOne
     {
-        return $this->organs()->limit(1);
+        return $this->hasOne(OrganUser::class);
     }
 
     // سازمانی که کاربر مدیر آن است

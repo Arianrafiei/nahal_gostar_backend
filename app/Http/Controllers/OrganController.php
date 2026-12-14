@@ -3,294 +3,176 @@
 namespace App\Http\Controllers;
 
 use App\Models\Organ;
+use App\Models\OrganUser;
+use App\Models\Permission;
+use App\Models\Role;
 use App\Models\User;
+use App\Services\PermissionService;
 use App\Support\ApiResponse;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class OrganController extends Controller
 {
-    /**
-     * Standard API response.
-     */
-    private function apiResponse(
-        mixed $data = null,
-        string $message = 'عملیات با موفقیت انجام شد.',
-        int $status = 200
-    ) {
-        return ApiResponse::success($data, $message, $status);
+    public function __construct(private readonly PermissionService $permissionService)
+    {
     }
 
-    /**
-     * Display all organs.
-     */
+    private function queryForActor(Request $request): Builder
+    {
+        $query = Organ::query();
+        if (!$request->user()->is_super_admin) {
+            $organId = $this->permissionService->organId($request->user());
+            abort_unless($organId, 403, 'عضویت سازمانی معتبر ندارید.');
+            $query->whereKey($organId);
+        }
+        return $query;
+    }
+
     public function index(Request $request)
     {
-        $organs = Organ::query()
-            ->with(['manager:id,name,family,email'])
-            ->withCount('users')
-            ->when($request->filled('search'), function ($query) use ($request) {
-                $search = $request->input('search');
-
-                $query->where('name', 'like', "%{$search}%");
-            })
-            ->latest()
-            ->paginate(15);
-
-        return $this->apiResponse([
-            'organs' => $organs->items(),
-            'pagination' => [
-                'current_page' => $organs->currentPage(),
-                'per_page' => $organs->perPage(),
-                'total' => $organs->total(),
-                'last_page' => $organs->lastPage(),
-            ],
-        ], 'لیست سازمان‌ها دریافت شد.');
+        $organs = $this->queryForActor($request)->with('manager:id,name,family,email')
+            ->withCount('users')->when($request->filled('search'), fn(Builder $q) => $q->where('name', 'like', '%' . $request->input('search') . '%'))
+            ->latest()->paginate(15);
+        return ApiResponse::success($organs, 'لیست سازمان‌ها دریافت شد.');
     }
 
-    /**
-     * Create a new organ.
-     */
     public function store(Request $request)
     {
+        abort_unless($request->user()->is_super_admin, 403, 'فقط سوپر ادمین می‌تواند سازمان ایجاد کند.');
         $validated = $request->validate([
-            'name' => [
-                'required',
-                'string',
-                'max:255',
-            ],
-
-            'manager_id' => 'nullable|integer|exists:users,id',
-        ], [
-            'name.required' => 'نام سازمان الزامی است.',
-            'manager_id.required' => 'انتخاب مدیر سازمان الزامی است.',
-            'manager_id.exists' => 'مدیر انتخاب‌شده معتبر نیست یا عضو سازمان دیگری است.',
+            'name' => ['required', 'string', 'max:255'],
+            'manager_id' => ['required', 'integer', Rule::exists('users', 'id')->whereNull('deleted_at')->where('is_active', true)],
+            'code' => ['nullable', 'string', 'max:50', 'unique:organs,code'],
+            'type' => ['nullable', 'string', 'max:100'],
+            'national_id' => ['nullable', 'string', 'max:20', 'unique:organs,national_id'],
+            'registration_number' => ['nullable', 'string', 'max:50'],
+            'economic_code' => ['nullable', 'string', 'max:20'],
+            'phone' => ['nullable', 'string', 'max:20'],
+            'mobile' => ['nullable', 'string', 'max:20'],
+            'email' => ['nullable', 'email', 'max:255'],
+            'website' => ['nullable', 'url', 'max:255'],
+            'province' => ['nullable', 'string', 'max:100'],
+            'city' => ['nullable', 'string', 'max:100'],
+            'postal_code' => ['nullable', 'string', 'max:20'],
+            'address' => ['nullable', 'string'],
+            'description' => ['nullable', 'string'],
+            'is_active' => ['sometimes', 'boolean'],
         ]);
 
         $organ = DB::transaction(function () use ($validated) {
+            $manager = User::query()->lockForUpdate()->findOrFail($validated['manager_id']);
+            abort_if($manager->organMembership()->exists(), 422, 'مدیر انتخاب‌شده عضو سازمان دیگری است.');
+            $organ = Organ::create($validated + ['is_active' => true]);
 
-            $manager = User::query()
-                ->whereNull('organ_id')
-                ->findOrFail($validated['manager_id']);
+            $managerRole = Role::create(['organ_id' => $organ->id, 'name' => 'مدیر سازمان', 'slug' => 'organ-manager', 'description' => 'مدیریت کامل سازمان', 'is_system' => true]);
+            $memberRole = Role::create(['organ_id' => $organ->id, 'name' => 'کاربر سازمان', 'slug' => 'member', 'description' => 'دسترسی پایه سازمان', 'is_system' => true]);
+            $managerRole->permissions()->sync(Permission::query()->pluck('id')->all());
+            $viewUsers = Permission::where('slug', 'users.view')->value('id');
+            if ($viewUsers)
+                $memberRole->permissions()->sync([$viewUsers]);
 
-            $organ = Organ::create([
-                'name' => $validated['name'],
-                'manager_id' => $manager->id,
-            ]);
-
-            // مدیر نیز عضو سازمان خودش خواهد بود.
-            $manager->update([
-                'organ_id' => $organ->id,
-            ]);
-
+            $organ->manager_id = $manager->id;
+            $organ->save();
+            OrganUser::create(['organ_id' => $organ->id, 'user_id' => $manager->id, 'role_id' => $managerRole->id]);
             return $organ;
         });
 
-        return $this->apiResponse(
-            $organ->load('manager:id,name,family,email')
-                ->loadCount('users'),
-            'سازمان با موفقیت ایجاد شد.',
-            201
-        );
+        return ApiResponse::success($organ->load('manager:id,name,family,email')->loadCount('users'), 'سازمان ایجاد شد.', 201);
     }
 
-    /**
-     * Display a specific organ.
-     */
-    public function show(string $id)
+    public function show(Request $request, string $id)
     {
-        $organ = Organ::with([
-            'manager:id,name,family,email,phone,is_active',
-            'users:id,name,family,email,phone,is_active,organ_id',
-        ])
-            ->withCount('users')
-            ->findOrFail($id);
-
-        return $this->apiResponse(
-            $organ,
-            'اطلاعات سازمان دریافت شد.'
-        );
+        $organ = $this->queryForActor($request)->with(['manager:id,name,family,email,phone,is_active', 'users:id,name,family,email,phone,is_active'])
+            ->withCount('users')->findOrFail($id);
+        return ApiResponse::success($organ, 'اطلاعات سازمان دریافت شد.');
     }
 
-    /**
-     * Update an existing organ.
-     */
     public function update(Request $request, string $id)
     {
-        $organ = Organ::findOrFail($id);
-
+        $organ = $this->queryForActor($request)->findOrFail($id);
         $validated = $request->validate([
-            'name' => [
-                'sometimes',
-                'required',
-                'string',
-                'max:255',
-            ],
-
-            'manager_id' => [
-                'sometimes',
-                'required',
-                'integer',
-                Rule::exists('users', 'id')
-                    ->whereNull('deleted_at'),
-            ],
-        ], [
-            'name.required' => 'نام سازمان الزامی است.',
-            'manager_id.required' => 'انتخاب مدیر الزامی است.',
-            'manager_id.exists' => 'کاربر انتخاب‌شده معتبر نیست.',
+            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'manager_id' => ['sometimes', 'required', 'integer', Rule::exists('users', 'id')->whereNull('deleted_at')->where('is_active', true)],
+            'code' => ['sometimes', 'nullable', 'string', 'max:50', Rule::unique('organs', 'code')->ignore($organ->id)],
+            'type' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'national_id' => ['sometimes', 'nullable', 'string', 'max:20', Rule::unique('organs', 'national_id')->ignore($organ->id)],
+            'registration_number' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'economic_code' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'phone' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'mobile' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'email' => ['sometimes', 'nullable', 'email', 'max:255'],
+            'website' => ['sometimes', 'nullable', 'url', 'max:255'],
+            'province' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'city' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'postal_code' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'address' => ['sometimes', 'nullable', 'string'],
+            'description' => ['sometimes', 'nullable', 'string'],
+            'is_active' => ['sometimes', 'boolean'],
         ]);
+        abort_if(isset($validated['manager_id']) && !$request->user()->is_super_admin, 403, 'تغییر مدیر سازمان فقط توسط سوپر ادمین انجام می‌شود.');
+        abort_if(array_key_exists('is_active', $validated) && !$request->user()->is_super_admin, 403, 'تغییر وضعیت فعال بودن سازمان فقط توسط سوپر ادمین انجام می‌شود.');
 
         DB::transaction(function () use ($organ, $validated) {
-
-            if (isset($validated['name'])) {
-                $organ->name = $validated['name'];
-            }
-
-            if (isset($validated['manager_id'])) {
-
-                $newManager = User::findOrFail(
-                    $validated['manager_id']
-                );
-
-                // مدیر جدید نباید عضو سازمان دیگری باشد.
-                if (
-                    $newManager->organ_id !== null &&
-                    (int) $newManager->organ_id !== (int) $organ->id
-                ) {
-                    abort(422, 'این کاربر عضو سازمان دیگری است.');
-                }
-
+            if (isset($validated['manager_id']) && (int) $validated['manager_id'] !== (int) $organ->manager_id) {
+                $newManager = User::lockForUpdate()->findOrFail($validated['manager_id']);
+                $membership = $newManager->organMembership()->first();
+                abort_if($membership && (int) $membership->organ_id !== (int) $organ->id, 422, 'مدیر جدید عضو سازمان دیگری است.');
+                $managerRole = $organ->roles()->where('slug', 'organ-manager')->firstOrFail();
+                $memberRole = $organ->roles()->where('slug', 'member')->firstOrFail();
+                OrganUser::where('organ_id', $organ->id)->where('user_id', $organ->manager_id)->update(['role_id' => $memberRole->id]);
+                if ($membership)
+                    $membership->update(['role_id' => $managerRole->id]);
+                else
+                    OrganUser::create(['organ_id' => $organ->id, 'user_id' => $newManager->id, 'role_id' => $managerRole->id]);
                 $organ->manager_id = $newManager->id;
-
-                $newManager->update([
-                    'organ_id' => $organ->id,
-                ]);
             }
-
+            $organ->fill(collect($validated)->except('manager_id')->all());
             $organ->save();
         });
-
-        return $this->apiResponse(
-            $organ->fresh()
-                ->load('manager:id,name,family,email')
-                ->loadCount('users'),
-            'اطلاعات سازمان با موفقیت ویرایش شد.'
-        );
+        return ApiResponse::success($organ->fresh()->load('manager:id,name,family,email')->loadCount('users'), 'سازمان ویرایش شد.');
     }
 
-    /**
-     * Delete an organ.
-     */
-    public function destroy(string $id)
+    public function destroy(Request $request, string $id)
     {
+        abort_unless($request->user()->is_super_admin, 403, 'فقط سوپر ادمین می‌تواند سازمان را حذف کند.');
         $organ = Organ::findOrFail($id);
-
         DB::transaction(function () use ($organ) {
-
-            // اعضای سازمان حذف نمی‌شوند.
-            // فقط ارتباط آن‌ها با سازمان قطع می‌شود.
-            $organ->users()->update([
-                'organ_id' => null,
-            ]);
-
+            $organ->users()->detach();
             $organ->delete();
         });
-
-        return $this->apiResponse(
-            null,
-            'سازمان با موفقیت حذف شد.'
-        );
+        return ApiResponse::success(null, 'سازمان حذف شد.');
     }
 
-    /**
-     * Add a user to an organ.
-     */
     public function addUser(Request $request, string $id)
     {
-        $organ = Organ::findOrFail($id);
-
+        $organ = $this->queryForActor($request)->findOrFail($id);
         $validated = $request->validate([
-            'user_id' => [
-                'required',
-                'integer',
-                Rule::exists('users', 'id')
-                    ->whereNull('deleted_at')
-                    ->whereNull('organ_id'),
-            ],
-        ], [
-            'user_id.required' => 'شناسه کاربر الزامی است.',
-            'user_id.exists' => 'کاربر معتبر نیست یا عضو سازمان دیگری است.',
+            'user_id' => ['required', 'integer', Rule::exists('users', 'id')->whereNull('deleted_at')->where('is_active', true)],
+            'role_id' => ['required', 'integer', Rule::exists('roles', 'id')->where('organ_id', $organ->id)],
         ]);
-
         $user = User::findOrFail($validated['user_id']);
-
-        $user->update([
-            'organ_id' => $organ->id,
-        ]);
-
-        return $this->apiResponse(
-            $user->fresh()->only([
-                'id',
-                'name',
-                'family',
-                'email',
-                'organ_id',
-            ]),
-            'کاربر با موفقیت به سازمان اضافه شد.',
-            201
-        );
+        abort_if($user->organMembership()->exists(), 422, 'کاربر قبلاً عضو یک سازمان شده است.');
+        OrganUser::create(['organ_id' => $organ->id, 'user_id' => $user->id, 'role_id' => $validated['role_id']]);
+        return ApiResponse::success($user->load('organMembership.role'), 'کاربر به سازمان اضافه شد.', 201);
     }
 
-    /**
-     * Remove a user from an organ.
-     */
-    public function removeUser(string $id, string $userId)
+    public function removeUser(Request $request, string $id, string $userId)
     {
-        $organ = Organ::findOrFail($id);
-
-        $user = $organ->users()->findOrFail($userId);
-
-        // مدیر سازمان نباید از اعضای سازمان خارج شود.
-        if ((int) $organ->manager_id === (int) $user->id) {
-            return ApiResponse::error(
-                'ابتدا باید مدیر سازمان را تغییر دهید.',
-                422
-            );
-        }
-
-        $user->update([
-            'organ_id' => null,
-        ]);
-
-        return $this->apiResponse(
-            null,
-            'کاربر با موفقیت از سازمان خارج شد.'
-        );
+        $organ = $this->queryForActor($request)->findOrFail($id);
+        $membership = OrganUser::where('organ_id', $organ->id)->where('user_id', $userId)->firstOrFail();
+        abort_if((int) $organ->manager_id === (int) $userId, 422, 'ابتدا مدیر سازمان را تغییر دهید.');
+        $membership->delete();
+        return ApiResponse::success(null, 'کاربر از سازمان خارج شد.');
     }
 
-
-    /**
-     * Display users who are not assigned to any organ.
-     */
-    public function availableUsers()
+    public function availableUsers(Request $request)
     {
-        $users = User::query()
-            ->whereNull('organ_id')
-            ->select([
-                'id',
-                'name',
-                'family',
-                'email',
-                'phone',
-                'is_active',
-            ])
-            ->latest()
-            ->paginate(15);
-
-        return $this->apiResponse(
-            $users,
-            'لیست کاربران قابل انتخاب دریافت شد.'
-        );
+        abort_unless($request->user()->is_super_admin, 403, 'این فهرست فقط در دسترس سوپر ادمین است.');
+        $users = User::query()->whereDoesntHave('organMembership')
+            ->select(['id', 'name', 'family', 'email', 'phone', 'is_active'])->latest()->paginate(15);
+        return ApiResponse::success($users, 'کاربران بدون سازمان دریافت شدند.');
     }
 }
